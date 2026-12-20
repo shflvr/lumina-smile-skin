@@ -33,17 +33,37 @@
         <h1 style="margin:0;font-size:26px;">Antrean Resepsionis</h1>
         <p style="margin:4px 0 0;color:var(--muted);font-size:14px;">Konfirmasi, check-in, verifikasi pembayaran, atau atur pembatalan/no-show.</p>
     </div>
-    <select id="statusFilter" style="padding:9px 12px;border-radius:10px;border:1px solid var(--border);background:#fff;color:var(--ink);">
-        <option value="all">Semua Status</option>
-        <option value="pending">pending</option>
-        <option value="confirmed">confirmed</option>
-        <option value="checked_in">checked_in</option>
-        <option value="in_consultation">in_consultation</option>
-        <option value="completed">completed</option>
-        <option value="cancelled">cancelled</option>
-        <option value="no_show">no_show</option>
-    </select>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <form method="GET" action="{{ route('reception.queue') }}" style="display:flex;gap:6px;align-items:center;">
+            <input type="date" name="date" value="{{ $date }}" style="padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:#fff;color:var(--ink);">
+            <button type="submit" style="padding:8px 12px;border-radius:10px;border:0;background:var(--teal);color:#fff;font-weight:700;cursor:pointer;">Tampilkan</button>
+        </form>
+        @if ($mode !== 'upcoming')
+            <a href="{{ route('reception.queue') }}" class="link-btn" style="text-decoration:none;display:inline-block;">Mendatang &amp; belum selesai</a>
+        @endif
+        @if ($mode !== 'all')
+            <a href="{{ route('reception.queue', ['date' => 'all']) }}" class="link-btn" style="text-decoration:none;display:inline-block;">Semua tanggal</a>
+        @endif
+        <select id="statusFilter" style="padding:9px 12px;border-radius:10px;border:1px solid var(--border);background:#fff;color:var(--ink);">
+            <option value="all">Semua Status</option>
+            <option value="pending">pending</option>
+            <option value="confirmed">confirmed</option>
+            <option value="checked_in">checked_in</option>
+            <option value="in_consultation">in_consultation</option>
+            <option value="completed">completed</option>
+            <option value="cancelled">cancelled</option>
+            <option value="no_show">no_show</option>
+        </select>
+    </div>
 </div>
+
+<p style="margin:0 0 12px;color:var(--muted);font-size:13px;">
+    @if ($mode === 'date') Menampilkan booking tanggal <strong>{{ $date }}</strong>.
+    @elseif ($mode === 'all') Menampilkan semua tanggal (maksimal {{ $limit }} booking terbaru).
+    @else Menampilkan booking hari ini &amp; mendatang, plus booking lama yang belum selesai.
+    @endif
+    @if ($appointments->count() >= $limit) <strong>Daftar dibatasi {{ $limit }} baris — persempit dengan memilih tanggal.</strong> @endif
+</p>
 
 <div class="stats" id="summaryStats">
     @foreach (['pending','confirmed','checked_in','in_consultation','completed'] as $st)
@@ -69,7 +89,7 @@
         <tbody>
             @foreach ($appointments as $a)
                 <tr data-status="{{ $a->status }}">
-                    <td><strong>{{ $a->booking_code }}</strong><br><span style="color:var(--muted);">No. {{ $a->queue_number }}</span></td>
+                    <td><strong>{{ $a->booking_code }}</strong><br><span style="color:var(--muted);">{{ isset($numbers[$a->id]) ? 'Antrean #' . $numbers[$a->id] : 'Tidak dalam antrean' }}</span></td>
                     <td>
                         {{ optional($a->patient)->full_name ?? '-' }}<br>
                         @if ($a->patient_id)
@@ -98,8 +118,19 @@
                                 <form method="POST" action="{{ route('reception.checkin', $a) }}">@csrf<button class="btn-ok">Check-in</button></form>
                                 <form method="POST" action="{{ route('reception.no_show', $a) }}">@csrf<button class="btn-warn">No-Show</button></form>
                             @endif
-                            @if ($a->payment && $a->payment->status !== 'paid')
-                                <form method="POST" action="{{ route('reception.pay', $a) }}">@csrf<button>Tandai Paid</button></form>
+                            @if ($a->payment && in_array($a->payment->status, ['unpaid','pending','failed'], true) && !in_array($a->status, ['cancelled','no_show'], true))
+                                <form method="POST" action="{{ route('reception.pay', $a) }}" style="display:flex;gap:4px;">
+                                    @csrf
+                                    <select name="payment_method" style="padding:5px 6px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+                                        @foreach (['cash' => 'Cash', 'transfer' => 'Transfer', 'gateway' => 'Gateway'] as $m => $label)
+                                            <option value="{{ $m }}" @selected($a->payment->payment_method === $m)>{{ $label }}</option>
+                                        @endforeach
+                                    </select>
+                                    <button>Tandai Paid</button>
+                                </form>
+                            @endif
+                            @if ($a->payment && $a->payment->status === 'paid' && in_array($a->status, ['cancelled','no_show'], true))
+                                <form method="POST" action="{{ route('reception.refund', $a) }}" onsubmit="return confirm('Tandai pembayaran ini sudah direfund ke pasien?')">@csrf<button class="btn-warn">Refund</button></form>
                             @endif
                             @if (!in_array($a->status, ['completed','cancelled'], true))
                                 <form method="POST" action="{{ route('reception.cancel', $a) }}">@csrf<button class="btn-warn">Cancel</button></form>
@@ -132,15 +163,7 @@ document.getElementById('statusFilter').addEventListener('change', (e) => {
     });
 });
 
-async function refreshSummary() {
-    const res = await fetch('{{ route('api.queue.summary') }}');
-    if (!res.ok) return;
-    const counts = await res.json();
-    document.querySelectorAll('[data-stat]').forEach(el => {
-        el.textContent = counts[el.dataset.stat] ?? 0;
-    });
-}
-refreshSummary();
+
 
 async function openHistory(patientId) {
     const modal = document.getElementById('historyModal');

@@ -67,6 +67,7 @@ Route::middleware(['auth', 'role:receptionist'])
         Route::post('/appointments/{appointment}/confirm', [ReceptionQueueController::class, 'confirm'])->name('confirm');
         Route::post('/appointments/{appointment}/checkin', [ReceptionQueueController::class, 'checkin'])->name('checkin');
         Route::post('/appointments/{appointment}/pay', [ReceptionQueueController::class, 'pay'])->name('pay');
+        Route::post('/appointments/{appointment}/refund', [ReceptionQueueController::class, 'refund'])->name('refund');
         Route::post('/appointments/{appointment}/cancel', [ReceptionQueueController::class, 'cancel'])->name('cancel');
         Route::post('/appointments/{appointment}/no-show', [ReceptionQueueController::class, 'noShow'])->name('no_show');
     });

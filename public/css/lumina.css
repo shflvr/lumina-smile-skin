@@ -133,8 +133,9 @@ h1, h2, h3 { line-height: 1.2; }
     font-size: 12px; font-weight: 700; background: #EEF3F2; color: var(--ink);
 }
 .badge-pending { background: var(--peach-soft); color: var(--err-ink); }
+.badge-refunded { background: var(--warn-bg); color: var(--warn-ink); }
 .badge-completed, .badge-paid, .badge-confirmed, .badge-checked_in, .badge-in_consultation { background: var(--teal-soft); color: var(--ok-ink); }
-.badge-cancelled, .badge-no_show, .badge-unpaid { background: var(--err-bg); color: var(--err-ink); }
+.badge-cancelled, .badge-no_show, .badge-unpaid, .badge-failed { background: var(--err-bg); color: var(--err-ink); }
 
 .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;

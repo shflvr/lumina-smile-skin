@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Appointment;
 use App\Models\AppointmentLog;
 use App\Models\ConsultationNote;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -30,16 +31,34 @@ class DoctorQueueController extends Controller
         );
     }
 
-    public function index()
+    /**
+     * Default: pasien dokter ini hari ini, plus yang masih berjalan (checked_in / in_consultation) dari hari lain.
+     * ?date=YYYY-MM-DD menampilkan satu hari tertentu.
+     */
+    public function index(Request $request)
     {
+        $raw = (string) $request->query('date', '');
+        $date = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) && strtotime($raw) !== false)
+            ? Carbon::parse($raw)->toDateString()
+            : now()->toDateString();
+
+        $isToday = $date === now()->toDateString();
+
         $appointments = Appointment::with(['patient', 'doctor.user', 'treatment', 'consultationNote'])
             ->where('doctor_id', $this->currentDoctorId())
             ->whereIn('status', ['checked_in', 'in_consultation', 'completed'])
+            ->where(function ($q) use ($date, $isToday) {
+                $q->where('appointment_date', $date);
+                if ($isToday) {
+                    $q->orWhereIn('status', ['checked_in', 'in_consultation']);
+                }
+            })
             ->orderBy('appointment_date')
+            ->orderBy('slot_start_time')
             ->orderBy('queue_number')
             ->get();
 
-        return view('doctor.queue', compact('appointments'));
+        return view('doctor.queue', compact('appointments', 'date'));
     }
 
     public function start(Appointment $appointment)
@@ -48,6 +67,19 @@ class DoctorQueueController extends Controller
 
         if ($appointment->status !== 'checked_in') {
             return back()->with('error', 'Hanya pasien berstatus checked_in yang bisa mulai konsultasi.');
+        }
+
+        if ($appointment->appointment_date->isFuture()) {
+            return back()->with('error', 'Jadwal pasien ini belum tiba, konsultasi belum bisa dimulai.');
+        }
+
+        // Satu dokter melayani satu pasien pada satu waktu.
+        $busy = Appointment::where('doctor_id', $appointment->doctor_id)
+            ->where('status', 'in_consultation')
+            ->where('id', '!=', $appointment->id)
+            ->exists();
+        if ($busy) {
+            return back()->with('error', 'Selesaikan konsultasi yang sedang berjalan sebelum memulai pasien berikutnya.');
         }
 
         DB::transaction(function () use ($appointment) {
@@ -69,8 +101,8 @@ class DoctorQueueController extends Controller
     {
         $this->authorizeOwn($appointment);
 
-        if (!in_array($appointment->status, ['checked_in', 'in_consultation'], true)) {
-            return back()->with('error', 'Status pasien tidak valid untuk diselesaikan.');
+        if ($appointment->status !== 'in_consultation') {
+            return back()->with('error', 'Mulai konsultasi dulu sebelum menyelesaikannya.');
         }
 
         $validated = $request->validate([

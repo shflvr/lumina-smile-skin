@@ -5,7 +5,7 @@
 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
     <div>
         <h1 style="margin:0;font-size:26px;">Laporan Pendapatan</h1>
-        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;">Rekap pembayaran berdasarkan rentang tanggal.</p>
+        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;">Lunas dihitung menurut waktu pembayaran; belum lunas menurut tanggal kunjungan (booking batal / no-show tidak dihitung).</p>
     </div>
     <form method="GET" action="{{ route('reports.revenue') }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <input type="date" name="from" value="{{ $from }}" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;">
@@ -19,6 +19,7 @@
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:18px;">
     <div class="card" style="background:var(--teal-soft);"><div style="font-size:12px;color:var(--ok-ink);">Total Lunas (Paid)</div><div style="font-size:24px;font-weight:800;color:var(--ok-ink);">Rp {{ number_format($totalPaid, 0, ',', '.') }}</div></div>
     <div class="card" style="background:var(--peach-soft);"><div style="font-size:12px;color:var(--err-ink);">Belum Lunas (Unpaid)</div><div style="font-size:24px;font-weight:800;color:var(--err-ink);">Rp {{ number_format($totalUnpaid, 0, ',', '.') }}</div></div>
+    <div class="card" style="background:var(--warn-bg);"><div style="font-size:12px;color:var(--warn-ink);">Direfund</div><div style="font-size:24px;font-weight:800;color:var(--warn-ink);">Rp {{ number_format($totalRefunded, 0, ',', '.') }}</div></div>
     <div class="card">
         <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Lunas per Metode</div>
         @foreach ($byMethod as $method => $sum)

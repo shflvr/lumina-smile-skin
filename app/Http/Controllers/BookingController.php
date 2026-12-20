@@ -99,9 +99,7 @@ class BookingController extends Controller
 
             $queueNumber = (int) Appointment::where('doctor_id', $doctor->id)
                 ->where('appointment_date', $appointmentDate)
-                ->where('slot_start_time', $slotStart)
-                ->lockForUpdate()
-                ->max('queue_number') + 1;
+                ->max('queue_number') + 1; // urutan booking per dokter per hari (dokter sudah dikunci di atas)
 
             $bookingCode = 'LSS-' . str_replace('-', '', $appointmentDate) . '-' . strtoupper(Str::random(4));
 

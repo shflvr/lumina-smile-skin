@@ -60,6 +60,7 @@ class PatientPortalController extends Controller
             'upcoming' => $upcoming,
             'history' => $history,
             'followUps' => $followUps,
+            'numbers' => \App\Support\QueueTracker::numberMap($upcoming),
             'canModify' => $canModify,
             'minHours' => self::MIN_HOURS_BEFORE,
         ]);
@@ -169,9 +170,7 @@ class PatientPortalController extends Controller
 
             $queueNumber = (int) Appointment::where('doctor_id', $fresh->doctor_id)
                 ->where('appointment_date', $date)
-                ->where('slot_start_time', $slotStart)
-                ->lockForUpdate()
-                ->max('queue_number') + 1;
+                ->max('queue_number') + 1; // urutan booking per dokter per hari (dokter sudah dikunci di atas)
 
             $fresh->appointment_date = $date;
             $fresh->slot_start_time = $slotStart;

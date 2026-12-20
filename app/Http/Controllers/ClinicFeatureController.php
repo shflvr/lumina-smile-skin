@@ -9,9 +9,25 @@ use App\Models\Payment;
 use App\Models\Treatment;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ClinicFeatureController extends Controller
 {
+    /** Ambil parameter tanggal YYYY-MM-DD yang valid; bila kosong / rusak kembali ke $default (atau hari ini). */
+    private function dateParam(Request $request, string $key, ?string $default = null): string
+    {
+        $raw = (string) $request->query($key, '');
+
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+            [$y, $m, $d] = array_map('intval', explode('-', $raw));
+            if (checkdate($m, $d, $y)) {
+                return $raw;
+            }
+        }
+
+        return $default ?? now()->toDateString();
+    }
+
     // 1. Treatment Catalog
     public function treatments(Request $request)
     {
@@ -30,7 +46,7 @@ class ClinicFeatureController extends Controller
     // 2. Kalender Praktik Dokter
     public function doctorCalendar(Request $request)
     {
-        $date = $request->query('date', now()->toDateString());
+        $date = $this->dateParam($request, 'date');
         $dayOfWeek = Carbon::parse($date)->dayOfWeek;
 
         $doctors = Doctor::with([
@@ -65,10 +81,10 @@ class ClinicFeatureController extends Controller
         return view('features.patient-profile', compact('patient', 'appointments', 'totalSpent'));
     }
 
-    // 4. Dashboard Statistik
+    // 4. Dashboard Statistik (semua angka harian mengikuti tanggal yang dipilih)
     public function dashboard(Request $request)
     {
-        $date = $request->query('date', now()->toDateString());
+        $date = $this->dateParam($request, 'date');
 
         $totalPatients = Patient::count();
         $totalDoctors = Doctor::count();
@@ -76,17 +92,30 @@ class ClinicFeatureController extends Controller
 
         $todayBookings = Appointment::where('appointment_date', $date)->count();
         $statusCounts = Appointment::selectRaw('status, COUNT(*) as total')
+            ->where('appointment_date', $date)
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        $paidRevenue = Payment::where('status', 'paid')->sum('amount');
-        $unpaidTotal = Payment::whereIn('status', ['unpaid', 'pending'])->sum('amount');
+        // Pendapatan = pembayaran yang LUNAS pada tanggal tsb (berdasarkan waktu bayar).
+        $paidRevenue = Payment::where('status', 'paid')
+            ->whereBetween('paid_at', [$date . ' 00:00:00', $date . ' 23:59:59'])
+            ->sum('amount');
 
-        $unitBreakdown = Appointment::with('doctor.specialization')
-            ->whereNotIn('status', ['cancelled', 'no_show'])
-            ->get()
-            ->groupBy(fn($a) => $a->doctor?->specialization?->unit ?? 'other')
-            ->map->count();
+        // Belum dibayar = tagihan booking tanggal tsb yang masih aktif (batal / no-show tidak ditagih).
+        $unpaidTotal = Payment::whereIn('status', ['unpaid', 'pending'])
+            ->whereHas('appointment', fn ($q) => $q
+                ->where('appointment_date', $date)
+                ->whereNotIn('status', ['cancelled', 'no_show']))
+            ->sum('amount');
+
+        $unitBreakdown = DB::table('appointments')
+            ->join('doctors', 'doctors.id', '=', 'appointments.doctor_id')
+            ->join('specializations', 'specializations.id', '=', 'doctors.specialization_id')
+            ->where('appointments.appointment_date', $date)
+            ->whereNotIn('appointments.status', ['cancelled', 'no_show'])
+            ->selectRaw('specializations.unit as unit, COUNT(*) as total')
+            ->groupBy('specializations.unit')
+            ->pluck('total', 'unit');
 
         $recentAppointments = Appointment::with(['patient', 'doctor.user', 'treatment'])
             ->orderByDesc('created_at')
@@ -110,28 +139,46 @@ class ClinicFeatureController extends Controller
     // 5. Laporan Pendapatan
     public function revenueReport(Request $request)
     {
-        $from = $request->query('from', now()->startOfMonth()->toDateString());
-        $to = $request->query('to', now()->toDateString());
+        $from = $this->dateParam($request, 'from', now()->startOfMonth()->toDateString());
+        $to = $this->dateParam($request, 'to');
+        if ($from > $to) {
+            [$from, $to] = [$to, $from];
+        }
 
+        $start = $from . ' 00:00:00';
+        $end = $to . ' 23:59:59';
+
+        // Lunas / refund dihitung menurut WAKTU BAYAR; tagihan belum lunas menurut tanggal kunjungan
+        // dan hanya untuk booking yang masih aktif (batal / no-show tidak ditagih).
         $payments = Payment::with(['appointment.patient', 'appointment.treatment', 'appointment.doctor.user'])
-            ->whereBetween('created_at', [$from . ' 00:00:00', $to . ' 23:59:59'])
+            ->where(function ($q) use ($start, $end, $from, $to) {
+                $q->whereIn('status', ['paid', 'refunded'])
+                    ->whereBetween('paid_at', [$start, $end]);
+            })
+            ->orWhere(function ($q) use ($from, $to) {
+                $q->whereIn('status', ['unpaid', 'pending'])
+                    ->whereHas('appointment', fn ($a) => $a
+                        ->whereBetween('appointment_date', [$from, $to])
+                        ->whereNotIn('status', ['cancelled', 'no_show']));
+            })
             ->orderByDesc('paid_at')
             ->orderByDesc('id')
             ->get();
 
         $totalPaid = $payments->where('status', 'paid')->sum('amount');
         $totalUnpaid = $payments->whereIn('status', ['unpaid', 'pending'])->sum('amount');
+        $totalRefunded = $payments->where('status', 'refunded')->sum('amount');
         $byMethod = $payments->where('status', 'paid')
             ->groupBy('payment_method')
-            ->map(fn($group) => $group->sum('amount'));
+            ->map(fn ($group) => $group->sum('amount'));
 
-        return view('features.revenue-report', compact('payments', 'from', 'to', 'totalPaid', 'totalUnpaid', 'byMethod'));
+        return view('features.revenue-report', compact('payments', 'from', 'to', 'totalPaid', 'totalUnpaid', 'totalRefunded', 'byMethod'));
     }
 
     // 6. Estimasi Waiting Time
     public function waitingTime(Request $request)
     {
-        $date = $request->query('date', now()->toDateString());
+        $date = $this->dateParam($request, 'date');
 
         $queue = Appointment::with(['patient', 'doctor.user', 'treatment'])
             ->where('appointment_date', $date)

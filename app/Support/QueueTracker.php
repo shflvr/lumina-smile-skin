@@ -52,6 +52,8 @@ class QueueTracker
         }
 
         $serving = $queue->firstWhere('status', 'in_consultation');
+        // Nomor antrean = urutan booking aktif dokter pada hari itu, berdasarkan jam slot.
+        $numbers = self::numberMap([$appt]);
         $status = $appt->status;
         $inQueue = $position !== null;
         $myTurn = $status === 'in_consultation';
@@ -82,8 +84,8 @@ class QueueTracker
             'wait_minutes' => $wait,
             'eta' => $eta,
             'my_turn' => $myTurn,
-            'queue_number' => $appt->queue_number,
-            'serving_number' => $serving?->queue_number,
+            'queue_number' => $numbers[$appt->id] ?? null,
+            'serving_number' => $serving ? ($numbers[$serving->id] ?? null) : null,
             'is_today' => $isToday,
             'patient_name' => self::maskName($appt->patient?->full_name),
             'doctor' => $appt->doctor?->user?->name,
@@ -97,6 +99,44 @@ class QueueTracker
                 ? $appt->locked_until->format('H:i') : null,
             'updated_at' => now()->format('H:i:s'),
         ];
+    }
+
+    /**
+     * Nomor antrean yang ditampilkan: urutan booking aktif (bukan batal / no-show / pending kedaluwarsa)
+     * per dokter per hari, diurutkan menurut jam slot. Kolom queue_number di DB hanya urutan pembuatan
+     * booking (tidak pernah dipakai ulang) sehingga tidak cocok ditampilkan sebagai nomor antrean.
+     *
+     * @param  iterable<Appointment>  $appointments
+     * @return array<int, int>  id booking => nomor antrean
+     */
+    public static function numberMap(iterable $appointments): array
+    {
+        $appointments = collect($appointments);
+        if ($appointments->isEmpty()) {
+            return [];
+        }
+
+        $rows = Appointment::whereIn('doctor_id', $appointments->pluck('doctor_id')->unique()->all())
+            ->whereIn('appointment_date', $appointments->map(fn ($a) => $a->appointment_date->toDateString())->unique()->all())
+            ->whereNotIn('status', ['cancelled', 'no_show'])
+            ->where(function ($q) {
+                $q->where('status', '!=', 'pending')
+                    ->orWhereNull('locked_until')
+                    ->orWhere('locked_until', '>', now());
+            })
+            ->orderBy('slot_start_time')
+            ->orderBy('queue_number')
+            ->get(['id', 'doctor_id', 'appointment_date', 'slot_start_time', 'queue_number']);
+
+        $map = [];
+        $counter = [];
+        foreach ($rows as $r) {
+            $key = $r->doctor_id . '|' . $r->appointment_date->toDateString();
+            $counter[$key] = ($counter[$key] ?? 0) + 1;
+            $map[$r->id] = $counter[$key];
+        }
+
+        return $map;
     }
 
     /** "Alya Maharani" -> "Alya M." — halaman publik tidak menampilkan nama lengkap. */

@@ -22,7 +22,7 @@
                 @foreach ($items as $a)
                     @php $est = $estimates[$a->id]; @endphp
                     <tr style="border-bottom:1px solid var(--border);">
-                        <td style="padding:9px;">#{{ $a->queue_number }}</td>
+                        <td style="padding:9px;">#{{ $loop->iteration }}</td>
                         <td style="padding:9px;"><strong>{{ optional($a->patient)->full_name }}</strong></td>
                         <td style="padding:9px;">{{ substr((string)$a->slot_start_time,0,5) }}</td>
                         <td style="padding:9px;"><span class="badge badge-{{ $a->status }}">{{ $a->status }}</span></td>

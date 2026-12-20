@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 class SlotService
 {
     /** Query booking yang masih "memegang" slot (pending yang kuncinya habis tidak dihitung). */
-    private static function activeQuery(int|string $doctorId, string $date, int|string|null $excludeId = null)
+    public static function activeQuery(int|string $doctorId, string $date, int|string|null $excludeId = null)
     {
         $q = Appointment::where('doctor_id', $doctorId)
             ->where('appointment_date', $date)

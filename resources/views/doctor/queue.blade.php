@@ -23,7 +23,13 @@
 
 @section('content')
 <h1 style="margin:0 0 6px;font-size:26px;">Daftar Pasien Dokter</h1>
-<p style="margin:0 0 18px;color:var(--muted);font-size:14px;">Mulai konsultasi, catat diagnosis, resep, dan jadwal kontrol berikutnya.</p>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;">
+    <p style="margin:0;color:var(--muted);font-size:14px;">Mulai konsultasi, catat diagnosis, resep, dan jadwal kontrol berikutnya. Menampilkan pasien Anda tanggal <strong>{{ $date }}</strong>.</p>
+    <form method="GET" action="{{ route('doctor.queue') }}" style="display:flex;gap:6px;">
+        <input type="date" name="date" value="{{ $date }}" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;">
+        <button type="submit" class="btn-done" style="padding:8px 12px;">Tampilkan</button>
+    </form>
+</div>
 
 <div class="card" style="overflow-x:auto;">
     <table>
@@ -64,7 +70,7 @@
                                 </form>
                             @endif
 
-                            @if (in_array($a->status, ['checked_in', 'in_consultation'], true))
+                            @if ($a->status === 'in_consultation')
                                 <form method="POST" action="{{ route('doctor.complete', $a) }}" class="form-stack">
                                     @csrf
                                     <input type="text" name="diagnosis" value="{{ old('diagnosis', optional($note)->diagnosis_summary) }}" placeholder="Diagnosis (wajib)" required>

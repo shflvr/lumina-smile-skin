@@ -55,7 +55,7 @@
                         <div>
                             <div class="appt-date">{{ $dateLabel($a->appointment_date) }} · {{ substr((string) $a->slot_start_time, 0, 5) }}</div>
                             <p class="appt-meta">{{ optional(optional($a->doctor)->user)->name }} · {{ optional($a->treatment)->name ?? 'Konsultasi' }}</p>
-                            <p class="appt-meta" style="margin-top:2px;">Kode: <strong>{{ $a->booking_code }}</strong> · Antrean #{{ $a->queue_number }}</p>
+                            <p class="appt-meta" style="margin-top:2px;">Kode: <strong>{{ $a->booking_code }}</strong> @if (isset($numbers[$a->id])) · Antrean #{{ $numbers[$a->id] }} @endif</p>
                         </div>
                         <div style="text-align:right;display:grid;gap:6px;justify-items:end;">
                             <span class="badge badge-{{ $a->status }}">{{ $statusLabel[$a->status] ?? $a->status }}</span>
