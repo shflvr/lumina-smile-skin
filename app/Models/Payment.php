@@ -16,6 +16,11 @@ class Payment extends Model
         'verified_by',
     ];
 
+    protected $casts = [
+        'amount' => 'decimal:2',
+        'paid_at' => 'datetime',
+    ];
+
     public function appointment(): BelongsTo
     {
         return $this->belongsTo(Appointment::class);

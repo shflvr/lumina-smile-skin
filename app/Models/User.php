@@ -22,6 +22,9 @@ class User extends Authenticatable
     protected $hidden = [
         'password_hash',
     ];
+    protected $casts = [
+    'is_active' => 'boolean',
+    ];
 
     // Beri tahu Laravel bahwa kolom password di DB bernama password_hash
     public function getAuthPassword()

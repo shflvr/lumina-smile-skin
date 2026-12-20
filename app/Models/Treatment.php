@@ -15,6 +15,12 @@ class Treatment extends Model
         'requires_dp',
         'is_active',
     ];
+    protected $casts = [
+    'duration_minutes' => 'integer',
+    'base_price' => 'decimal:2',
+    'requires_dp' => 'boolean',
+    'is_active' => 'boolean',
+    ];
 
     public function specialization(): BelongsTo
     {
