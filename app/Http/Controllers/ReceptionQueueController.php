@@ -177,7 +177,7 @@ class ReceptionQueueController extends Controller
     public function pay(Request $request, Appointment $appointment)
     {
         $data = $request->validate([
-            'payment_method' => ['required', 'in:cash,transfer,gateway'],
+            'payment_method' => ['required', 'in:cash,transfer,gateway,qris'],
         ], [
             'payment_method.required' => 'Pilih metode pembayaran.',
             'payment_method.in' => 'Metode pembayaran tidak valid.',

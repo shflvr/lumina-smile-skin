@@ -44,6 +44,44 @@
         </p>
     @endif
 
+    {{-- Pembayaran QRIS --}}
+    @php
+        $payStatus = $data['payment_status'];
+        $canPay = $payStatus && in_array($payStatus, ['unpaid', 'failed'], true) && !$data['ended'];
+    @endphp
+    @if ($canPay)
+        <div class="card" id="bayar" style="margin-top:18px;">
+            <h3 style="margin:0 0 4px;font-size:16px;">Bayar dengan QRIS</h3>
+            <p class="hint" style="margin:0 0 14px;">Tagihan kunjungan Anda</p>
+            <div style="font-size:30px;font-weight:800;color:var(--teal);margin-bottom:14px;">Rp {{ number_format($data['payment_amount'], 0, ',', '.') }}</div>
+
+            @if ($qris)
+                @if ($qris['demo'])
+                    <div class="alert alert-warn">Mode debug: ini gambar QRIS <strong>contoh</strong>. Simpan QRIS asli klinik di <code>public/images/qris.png</code> agar pasien melihat QR yang benar.</div>
+                @endif
+                <div style="text-align:center;">
+                    <img src="{{ $qris['url'] }}" alt="QRIS Lumina Smile &amp; Skin" style="max-width:260px;width:100%;border:1px solid var(--border);border-radius:14px;background:#fff;padding:8px;">
+                    <p class="hint" style="margin:8px 0 0;">Merchant: <strong>Lumina Smile &amp; Skin</strong> · <a href="{{ $qris['url'] }}" download="qris-lumina">Unduh QR</a></p>
+                </div>
+                <ol style="margin:16px 0;padding-left:20px;font-size:14px;line-height:1.7;color:var(--ink);">
+                    <li>Buka aplikasi bank atau e-wallet (GoPay, OVO, DANA, ShopeePay, dll), pilih <strong>Scan / Bayar QRIS</strong>.</li>
+                    <li>Scan kode di atas dan masukkan nominal <strong>tepat Rp {{ number_format($data['payment_amount'], 0, ',', '.') }}</strong>.</li>
+                    <li>Simpan bukti pembayaran, lalu tekan tombol di bawah.</li>
+                    <li>Resepsionis akan memverifikasi dan menandai pembayaran Anda lunas.</li>
+                </ol>
+                <form method="POST" action="{{ route('queue.pay', $data['booking_code']) }}" onsubmit="this.querySelector('button').disabled=true;">
+                    @csrf
+                    <button type="submit" class="btn btn-primary" style="width:100%;">Saya sudah membayar</button>
+                </form>
+                <p class="hint" style="margin:10px 0 0;">Belum bisa bayar online? Anda juga dapat membayar tunai / transfer di meja resepsionis saat check-in.</p>
+            @else
+                <div class="alert alert-warn" style="margin:0;">Pembayaran dilakukan langsung di meja resepsionis saat check-in.</div>
+            @endif
+        </div>
+    @elseif ($payStatus === 'pending')
+        <div class="alert alert-warn" id="bayar" style="margin-top:18px;">Pembayaran Anda sudah dilaporkan dan <strong>menunggu verifikasi resepsionis</strong>. Halaman ini diperbarui otomatis saat sudah lunas.</div>
+    @endif
+
     <div class="card" style="margin-top:18px;">
         <h3 style="margin:0 0 18px;font-size:16px;">Progres kunjungan</h3>
         @if ($data['ended'])
@@ -98,6 +136,7 @@
 (function () {
     const url = @json(route('api.queue.status', $data['booking_code']));
     const initialStatus = @json($data['status']);
+    const initialPay = @json($data['payment_status']);
     const live = @json($live);
     const set = (key, val) => document.querySelectorAll('[data-bind="' + key + '"]').forEach((el) => { el.textContent = val; });
 
@@ -116,7 +155,7 @@
             const d = await res.json();
 
             // Status berubah (mis. dikonfirmasi / check-in / dipanggil): muat ulang agar seluruh tampilan sinkron.
-            if (d.status !== initialStatus) { location.reload(); return; }
+            if (d.status !== initialStatus || d.payment_status !== initialPay) { location.reload(); return; }
 
             set('ahead', d.ahead);
             set('serving', d.serving_number ? '#' + d.serving_number : '—');

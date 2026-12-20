@@ -22,6 +22,7 @@ Route::get('/doctors/calendar', [ClinicFeatureController::class, 'doctorCalendar
 // Publik: Status antrean live berdasarkan kode booking
 Route::get('/antrean', [QueueStatusController::class, 'lookup'])->middleware('throttle:30,1')->name('queue.lookup');
 Route::get('/antrean/{code}', [QueueStatusController::class, 'show'])->middleware('throttle:60,1')->name('queue.status');
+Route::post('/antrean/{code}/bayar', [QueueStatusController::class, 'reportPayment'])->middleware('throttle:10,1')->name('queue.pay');
 Route::get('/api/antrean/{code}', [QueueStatusController::class, 'data'])->middleware('throttle:60,1')->name('api.queue.status');
 
 // Auth

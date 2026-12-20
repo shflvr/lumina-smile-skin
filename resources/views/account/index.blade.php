@@ -61,6 +61,9 @@
                             <span class="badge badge-{{ $a->status }}">{{ $statusLabel[$a->status] ?? $a->status }}</span>
                             @if ($a->payment)
                                 <span class="badge badge-{{ $a->payment->status }}">{{ $payLabel[$a->payment->status] ?? $a->payment->status }} · Rp {{ number_format($a->payment->amount, 0, ',', '.') }}</span>
+                                @if (in_array($a->payment->status, ['unpaid', 'failed'], true))
+                                    <a href="{{ route('queue.status', $a->booking_code) }}#bayar" class="btn btn-primary btn-sm">Bayar QRIS</a>
+                                @endif
                             @endif
                         </div>
                     </div>

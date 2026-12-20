@@ -104,6 +104,9 @@
                     <td>
                         @if ($a->payment)
                             <span class="badge badge-{{ $a->payment->status }}">{{ $a->payment->status }}</span><br>
+                            @if ($a->payment->status === 'pending')
+                                <span style="color:var(--err-ink);font-size:12px;font-weight:700;">Pasien lapor bayar ({{ strtoupper($a->payment->payment_method) }}) — cek lalu verifikasi</span><br>
+                            @endif
                             <span style="color:var(--muted);">Rp {{ number_format($a->payment->amount, 0, ',', '.') }}</span>
                         @else
                             -
@@ -122,7 +125,7 @@
                                 <form method="POST" action="{{ route('reception.pay', $a) }}" style="display:flex;gap:4px;">
                                     @csrf
                                     <select name="payment_method" style="padding:5px 6px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
-                                        @foreach (['cash' => 'Cash', 'transfer' => 'Transfer', 'gateway' => 'Gateway'] as $m => $label)
+                                        @foreach (['cash' => 'Cash', 'transfer' => 'Transfer', 'qris' => 'QRIS', 'gateway' => 'Gateway'] as $m => $label)
                                             <option value="{{ $m }}" @selected($a->payment->payment_method === $m)>{{ $label }}</option>
                                         @endforeach
                                     </select>
