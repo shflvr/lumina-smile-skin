@@ -31,7 +31,7 @@
 <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
     <div>
         <h1 style="margin:0;font-size:26px;">Antrean Resepsionis</h1>
-        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;">Konfirmasi, check-in, verifikasi pembayaran, atau atur pembatalan/no-show.</p>
+        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;"></p>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <form method="GET" action="{{ route('reception.queue') }}" style="display:flex;gap:6px;align-items:center;">
@@ -60,7 +60,7 @@
 <p style="margin:0 0 12px;color:var(--muted);font-size:13px;">
     @if ($mode === 'date') Menampilkan booking tanggal <strong>{{ $date }}</strong>.
     @elseif ($mode === 'all') Menampilkan semua tanggal (maksimal {{ $limit }} booking terbaru).
-    @else Menampilkan booking hari ini &amp; mendatang, plus booking lama yang belum selesai.
+    @else 
     @endif
     @if ($appointments->count() >= $limit) <strong>Daftar dibatasi {{ $limit }} baris — persempit dengan memilih tanggal.</strong> @endif
 </p>

@@ -5,7 +5,7 @@
 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
     <div>
         <h1 style="margin:0;font-size:26px;">Dashboard Statistik Klinik</h1>
-        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;">Ringkasan booking dan pendapatan Lumina Smile &amp; Skin untuk tanggal {{ $date }}.</p>
+        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;"></p>
     </div>
     <form method="GET" action="{{ route('clinic.dashboard') }}" style="display:flex;gap:8px;">
         <input type="date" name="date" value="{{ $date }}" style="padding:8px 12px;border:1px solid var(--border);border-radius:10px;">

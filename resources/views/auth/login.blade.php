@@ -6,7 +6,7 @@
 <div class="auth-wrap">
     <aside class="auth-side">
         <h2>Selamat datang kembali</h2>
-        <p>Masuk untuk mengelola jadwal kunjunganmu, atau mulai bekerja bila kamu staf klinik.</p>
+        <p>Masuk untuk mengelola jadwal kunjunganmu.</p>
         <ul>
             <li>Lihat riwayat &amp; catatan kontrol</li>
             <li>Ubah atau batalkan jadwal sendiri</li>
@@ -15,7 +15,7 @@
     </aside>
     <section class="auth-form">
         <h1 class="display">Masuk</h1>
-        <p class="muted" style="margin:0;font-size:14px;">Pasien maupun staf (resepsionis &amp; dokter) masuk lewat halaman ini.</p>
+        <p class="muted" style="margin:0;font-size:14px;"></p>
 
         <form method="POST" action="{{ route('login.post') }}">
             @csrf

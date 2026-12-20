@@ -5,7 +5,7 @@
 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
     <div>
         <h1 style="margin:0;font-size:26px;">Laporan Pendapatan</h1>
-        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;">Lunas dihitung menurut waktu pembayaran; belum lunas menurut tanggal kunjungan (booking batal / no-show tidak dihitung).</p>
+        <p style="margin:4px 0 0;color:var(--muted);font-size:14px;"></p>
     </div>
     <form method="GET" action="{{ route('reports.revenue') }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <input type="date" name="from" value="{{ $from }}" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;">
