@@ -6,18 +6,17 @@ use App\Models\Appointment;
 use App\Models\Treatment;
 use Illuminate\Support\Facades\DB;
 
-/**
- * Menghitung slot jam praktik dokter dan memvalidasi sebuah slot di sisi server.
- * Dipakai bersama oleh API slot, booking, reschedule pasien, dan konfirmasi resepsionis.
- *
- * Ketersediaan dihitung berdasarkan RENTANG waktu (mulai–selesai), bukan hanya jam mulai,
- * sehingga treatment yang lebih panjang dari slot tidak bisa menabrak booking lain.
- */
 class SlotService
 {
-    /** Query booking yang masih "memegang" slot (pending yang kuncinya habis tidak dihitung). */
-    public static function activeQuery(int|string $doctorId, string $date, int|string|null $excludeId = null)
-    {
+    /**
+     * Query booking yang masih memegang slot.
+     * Pending yang kuncinya sudah kedaluwarsa tidak dihitung.
+     */
+    public static function activeQuery(
+        int|string $doctorId,
+        string $date,
+        int|string|null $excludeId = null
+    ) {
         $q = Appointment::where('doctor_id', $doctorId)
             ->where('appointment_date', $date)
             ->whereNotIn('status', ['cancelled', 'no_show'])
@@ -27,7 +26,7 @@ class SlotService
                     ->orWhere('locked_until', '>', now());
             });
 
-        if ($excludeId) {
+        if ($excludeId !== null) {
             $q->where('id', '!=', $excludeId);
         }
 
@@ -35,11 +34,16 @@ class SlotService
     }
 
     /**
-     * Apakah rentang [$start, $end) bertabrakan dengan booking aktif lain?
-     * $start / $end berformat H:i:s.
+     * Memeriksa apakah dua rentang waktu bertabrakan.
+     * Format waktu: H:i:s.
      */
-    public static function conflicts(int|string $doctorId, string $date, string $start, string $end, int|string|null $excludeId = null): bool
-    {
+    public static function conflicts(
+        int|string $doctorId,
+        string $date,
+        string $start,
+        string $end,
+        int|string|null $excludeId = null
+    ): bool {
         return self::activeQuery($doctorId, $date, $excludeId)
             ->where('slot_start_time', '<', $end)
             ->where('slot_end_time', '>', $start)
@@ -47,11 +51,16 @@ class SlotService
     }
 
     /**
-     * @param  int|null  $duration  lama treatment (menit); bila null dipakai durasi slot jadwal.
+     * Menghasilkan slot praktik dokter.
+     *
      * @return array{slots: array<int, array{time: string, available: bool}>, reason?: string}
      */
-    public static function forDoctor(int|string $doctorId, string $date, int|string|null $excludeAppointmentId = null, ?int $duration = null): array
-    {
+    public static function forDoctor(
+        int|string $doctorId,
+        string $date,
+        int|string|null $excludeAppointmentId = null,
+        ?int $duration = null
+    ): array {
         $dayOfWeek = date('w', strtotime($date));
 
         $exception = DB::table('schedule_exceptions')
@@ -60,7 +69,10 @@ class SlotService
             ->first();
 
         if ($exception && $exception->type === 'off') {
-            return ['slots' => [], 'reason' => $exception->reason ?? 'Dokter sedang libur'];
+            return [
+                'slots' => [],
+                'reason' => $exception->reason ?: 'Dokter sedang libur.',
+            ];
         }
 
         $schedule = DB::table('doctor_schedules')
@@ -69,33 +81,65 @@ class SlotService
             ->where('is_active', 1)
             ->first();
 
-        if (!$schedule && !$exception) {
-            return ['slots' => [], 'reason' => 'Tidak ada jadwal praktik pada hari ini'];
+        // Exception modified dapat menggantikan jadwal reguler.
+        // Jika jam exception kosong, gunakan jam jadwal reguler.
+        $startTime = $exception?->start_time ?: $schedule?->start_time;
+        $endTime = $exception?->end_time ?: $schedule?->end_time;
+
+        if (!$startTime || !$endTime) {
+            return [
+                'slots' => [],
+                'reason' => 'Jadwal praktik dokter belum tersedia atau belum lengkap.',
+            ];
         }
 
-        $startTime = $exception->start_time ?? $schedule->start_time;
-        $endTime = $exception->end_time ?? $schedule->end_time;
-        $step = (int) ($schedule->slot_duration_minutes ?? 30);
+        $step = max((int) ($schedule?->slot_duration_minutes ?? 30), 1);
         $length = max($duration ?? $step, 1);
 
-        $booked = self::activeQuery($doctorId, $date, $excludeAppointmentId)
+        $startTimestamp = strtotime((string) $startTime);
+        $endTimestamp = strtotime((string) $endTime);
+
+        if (
+            $startTimestamp === false
+            || $endTimestamp === false
+            || $endTimestamp <= $startTimestamp
+        ) {
+            return [
+                'slots' => [],
+                'reason' => 'Rentang jam praktik dokter tidak valid.',
+            ];
+        }
+
+        $booked = self::activeQuery(
+            $doctorId,
+            $date,
+            $excludeAppointmentId
+        )
             ->get(['slot_start_time', 'slot_end_time'])
-            ->map(fn ($a) => [strtotime((string) $a->slot_start_time), strtotime((string) $a->slot_end_time)])
+            ->map(fn ($appointment) => [
+                strtotime((string) $appointment->slot_start_time),
+                strtotime((string) $appointment->slot_end_time),
+            ])
             ->all();
 
         $slots = [];
-        $current = strtotime($startTime);
-        $end = strtotime($endTime);
+        $current = $startTimestamp;
         $isToday = $date === now()->toDateString();
-        $nowTs = strtotime(now()->format('H:i'));
+        $nowTimestamp = strtotime(now()->format('H:i'));
 
-        while ($current + ($step * 60) <= $end) {
+        while ($current + ($step * 60) <= $endTimestamp) {
             $slotEnd = $current + ($length * 60);
 
-            $fits = $slotEnd <= $end;
+            $fits = $slotEnd <= $endTimestamp;
             $free = true;
-            foreach ($booked as [$bs, $be]) {
-                if ($bs < $slotEnd && $be > $current) {
+
+            foreach ($booked as [$bookedStart, $bookedEnd]) {
+                if (
+                    $bookedStart !== false
+                    && $bookedEnd !== false
+                    && $bookedStart < $slotEnd
+                    && $bookedEnd > $current
+                ) {
                     $free = false;
                     break;
                 }
@@ -103,9 +147,11 @@ class SlotService
 
             $slots[] = [
                 'time' => date('H:i', $current),
-                // tidak muat di jam praktik / bertabrakan / jam sudah lewat hari ini => tidak tersedia
-                'available' => $fits && $free && !($isToday && $current <= $nowTs),
+                'available' => $fits
+                    && $free
+                    && !($isToday && $current <= $nowTimestamp),
             ];
+
             $current += $step * 60;
         }
 
@@ -113,22 +159,34 @@ class SlotService
     }
 
     /**
-     * Validasi server-side sebuah slot. Mengembalikan pesan error, atau null bila slot valid.
-     *
-     * @param  string  $time  format H:i
+     * Validasi server-side sebuah slot.
+     * Mengembalikan pesan error atau null jika valid.
      */
-    public static function validate(int|string $doctorId, string $date, string $time, int $duration, int|string|null $excludeId = null): ?string
-    {
-        $result = self::forDoctor($doctorId, $date, $excludeId, $duration);
+    public static function validate(
+        int|string $doctorId,
+        string $date,
+        string $time,
+        int $duration,
+        int|string|null $excludeId = null
+    ): ?string {
+        $result = self::forDoctor(
+            $doctorId,
+            $date,
+            $excludeId,
+            $duration
+        );
 
         if (empty($result['slots'])) {
-            return $result['reason'] ?? 'Dokter tidak praktik pada tanggal tersebut.';
+            return $result['reason']
+                ?? 'Dokter tidak praktik pada tanggal tersebut.';
         }
 
         $match = collect($result['slots'])->firstWhere('time', $time);
+
         if (!$match) {
             return 'Jam tersebut di luar jadwal praktik dokter.';
         }
+
         if (!$match['available']) {
             return 'Jam tersebut sudah terisi, tidak muat untuk durasi layanan, atau sudah lewat. Pilih jam lain.';
         }
@@ -136,10 +194,18 @@ class SlotService
         return null;
     }
 
-    /** Pesan error bila treatment tidak sesuai spesialisasi dokter; null bila cocok / tanpa treatment. */
-    public static function treatmentMismatch(?Treatment $treatment, $doctor): ?string
-    {
-        if ($treatment && (int) $treatment->specialization_id !== (int) $doctor->specialization_id) {
+    /**
+     * Memeriksa kecocokan treatment dengan spesialisasi dokter.
+     */
+    public static function treatmentMismatch(
+        ?Treatment $treatment,
+        $doctor
+    ): ?string {
+        if (
+            $treatment
+            && (int) $treatment->specialization_id
+                !== (int) $doctor->specialization_id
+        ) {
             return 'Layanan yang dipilih tidak ditangani oleh dokter tersebut. Pilih dokter yang sesuai dengan layanan.';
         }
 

@@ -8,12 +8,22 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureRole
 {
-    public function handle(Request $request, Closure $next, string ...$roles): Response
-    {
+    public function handle(
+        Request $request,
+        Closure $next,
+        string ...$roles
+    ): Response {
         $user = $request->user();
 
-        if (!$user || !in_array($user->role, $roles, true)) {
-            abort(403, 'Akses ditolak. Peran Anda tidak diizinkan membuka halaman ini.');
+        if (
+            !$user ||
+            !$user->is_active ||
+            !in_array($user->role, $roles, true)
+        ) {
+            abort(
+                403,
+                'Akses ditolak. Akun tidak aktif atau peran Anda tidak diizinkan.'
+            );
         }
 
         return $next($request);

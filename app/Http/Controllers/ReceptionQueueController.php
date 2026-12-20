@@ -49,13 +49,15 @@ class ReceptionQueueController extends Controller
                     ->orWhereIn('status', self::OPEN_STATUSES);
             });
         } else {
-            // "Semua": ambil yang terbaru dulu lalu urutkan ulang agar tetap kronologis.
             $query->reorder()->orderByDesc('appointment_date')->orderByDesc('slot_start_time');
         }
 
         $appointments = $query->limit(self::LIMIT)->get();
+
         if ($mode === 'all') {
-            $appointments = $appointments->sortBy([['appointment_date', 'asc'], ['slot_start_time', 'asc']])->values();
+            $appointments = $appointments
+                ->sortBy([['appointment_date', 'asc'], ['slot_start_time', 'asc']])
+                ->values();
         }
 
         return view('reception.queue', [
@@ -68,110 +70,137 @@ class ReceptionQueueController extends Controller
     }
 
     /**
-     * Booking pending yang kunci 15 menitnya sudah habis tidak lagi memegang slot.
-     * Sebelum dikonfirmasi / check-in, pastikan slot-nya belum diambil booking lain.
-     * Bila sudah diambil, booking dibatalkan otomatis dan pesan error dikembalikan.
+     * Mengubah status booking dengan pemeriksaan slot dalam satu transaksi.
      */
-    private function releaseIfSlotTaken(Appointment $appointment): ?string
-    {
-        if ($appointment->status !== 'pending'
-            || !$appointment->locked_until
-            || $appointment->locked_until->isFuture()) {
-            return null;
-        }
+    private function transitionStatus(
+        Appointment $appointment,
+        array $allowedStatuses,
+        string $targetStatus,
+        string $note,
+        bool $checkVisitDate = false
+    ): ?string {
+        $actorId = Auth::id();
 
-        return DB::transaction(function () use ($appointment) {
-            Doctor::whereKey($appointment->doctor_id)->lockForUpdate()->first();
+        return DB::transaction(function () use (
+            $appointment,
+            $allowedStatuses,
+            $targetStatus,
+            $note,
+            $checkVisitDate,
+            $actorId
+        ) {
+            // Ambil ulang appointment terbaru dan kunci barisnya.
+            $fresh = Appointment::whereKey($appointment->id)
+                ->lockForUpdate()
+                ->first();
 
-            $taken = SlotService::conflicts(
-                $appointment->doctor_id,
-                $appointment->appointment_date->toDateString(),
-                (string) $appointment->slot_start_time,
-                (string) $appointment->slot_end_time,
-                $appointment->id
-            );
-
-            if (!$taken) {
-                return null;
+            if (!$fresh || !in_array($fresh->status, $allowedStatuses, true)) {
+                return 'Status booking sudah berubah. Muat ulang halaman.';
             }
 
-            $appointment->update(['status' => 'cancelled', 'locked_until' => null]);
+            // Check-in hanya pada hari kunjungan.
+            if ($checkVisitDate && !$fresh->appointment_date->isToday()) {
+                return 'Check-in hanya bisa dilakukan pada hari kunjungan ('
+                    . $fresh->appointment_date->format('d M Y') . ').';
+            }
+
+            // Kunci dokter agar proses booking lain untuk dokter ini menunggu.
+            Doctor::whereKey($fresh->doctor_id)->lockForUpdate()->first();
+
+            // Booking pending yang kuncinya sudah kedaluwarsa perlu dicek ulang.
+            if (
+                $fresh->status === 'pending'
+                && $fresh->locked_until
+                && $fresh->locked_until->isPast()
+            ) {
+                $taken = SlotService::conflicts(
+                    $fresh->doctor_id,
+                    $fresh->appointment_date->toDateString(),
+                    (string) $fresh->slot_start_time,
+                    (string) $fresh->slot_end_time,
+                    $fresh->id
+                );
+
+                if ($taken) {
+                    $fresh->update([
+                        'status' => 'cancelled',
+                        'locked_until' => null,
+                    ]);
+
+                    AppointmentLog::create([
+                        'appointment_id' => $fresh->id,
+                        'actor_id' => $actorId,
+                        'from_status' => 'pending',
+                        'to_status' => 'cancelled',
+                        'note' => 'Kunci slot kedaluwarsa dan slot sudah diambil booking lain',
+                    ]);
+
+                    return "Booking {$fresh->booking_code} sudah kedaluwarsa dan slotnya telah diambil booking lain, jadi dibatalkan. Minta pasien membuat booking baru.";
+                }
+            }
+
+            $from = $fresh->status;
+
+            $updates = [
+                'status' => $targetStatus,
+                'locked_until' => null,
+            ];
+
+            if ($targetStatus === 'checked_in') {
+                $updates['checked_in_by'] = $actorId;
+            }
+
+            $fresh->update($updates);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
-                'actor_id' => Auth::id(),
-                'from_status' => 'pending',
-                'to_status' => 'cancelled',
-                'note' => 'Kunci slot kedaluwarsa dan slot sudah diambil booking lain',
+                'appointment_id' => $fresh->id,
+                'actor_id' => $actorId,
+                'from_status' => $from,
+                'to_status' => $targetStatus,
+                'note' => $note,
             ]);
 
-            return "Booking {$appointment->booking_code} sudah kedaluwarsa dan slotnya telah diambil booking lain, jadi dibatalkan. Minta pasien membuat booking baru.";
+            return null;
         });
     }
 
     public function confirm(Appointment $appointment)
     {
-        if ($appointment->status !== 'pending') {
-            return back()->with('error', 'Hanya booking berstatus pending yang bisa dikonfirmasi.');
+        $error = $this->transitionStatus(
+            $appointment,
+            ['pending'],
+            'confirmed',
+            'Dikonfirmasi oleh resepsionis'
+        );
+
+        if ($error) {
+            return back()->with('error', $error);
         }
 
-        if ($msg = $this->releaseIfSlotTaken($appointment)) {
-            return back()->with('error', $msg);
-        }
-
-        DB::transaction(function () use ($appointment) {
-            $from = $appointment->status;
-            $appointment->update([
-                'status' => 'confirmed',
-                'locked_until' => null,
-            ]);
-
-            AppointmentLog::create([
-                'appointment_id' => $appointment->id,
-                'actor_id' => Auth::id(),
-                'from_status' => $from,
-                'to_status' => 'confirmed',
-                'note' => 'Dikonfirmasi oleh resepsionis',
-            ]);
-        });
-
-        return back()->with('success', "Booking {$appointment->booking_code} berhasil dikonfirmasi.");
+        return back()->with(
+            'success',
+            "Booking {$appointment->booking_code} berhasil dikonfirmasi."
+        );
     }
 
     public function checkin(Appointment $appointment)
     {
-        if (!in_array($appointment->status, ['pending', 'confirmed'], true)) {
-            return back()->with('error', 'Status booking tidak valid untuk check-in.');
+        $error = $this->transitionStatus(
+            $appointment,
+            ['pending', 'confirmed'],
+            'checked_in',
+            'Pasien check-in, masuk antrean dokter',
+            true
+        );
+
+        if ($error) {
+            return back()->with('error', $error);
         }
 
-        // Check-in hanya pada hari kunjungan, supaya booking besok tidak masuk antrean dokter hari ini.
-        if (!$appointment->appointment_date->isToday()) {
-            return back()->with('error', 'Check-in hanya bisa dilakukan pada hari kunjungan ('
-                . $appointment->appointment_date->format('d M Y') . ').');
-        }
-
-        if ($msg = $this->releaseIfSlotTaken($appointment)) {
-            return back()->with('error', $msg);
-        }
-
-        DB::transaction(function () use ($appointment) {
-            $from = $appointment->status;
-            $appointment->update([
-                'status' => 'checked_in',
-                'locked_until' => null,
-                'checked_in_by' => Auth::id(),
-            ]);
-
-            AppointmentLog::create([
-                'appointment_id' => $appointment->id,
-                'actor_id' => Auth::id(),
-                'from_status' => $from,
-                'to_status' => 'checked_in',
-                'note' => 'Pasien check-in, masuk antrean dokter',
-            ]);
-        });
-
-        return back()->with('success', "Pasien {$appointment->booking_code} sudah check-in.");
+        return back()->with(
+            'success',
+            "Pasien {$appointment->booking_code} sudah check-in."
+        );
     }
 
     public function pay(Request $request, Appointment $appointment)
@@ -184,6 +213,7 @@ class ReceptionQueueController extends Controller
         ]);
 
         $payment = $appointment->payment;
+
         if (!$payment) {
             return back()->with('error', 'Data pembayaran belum tersedia.');
         }
@@ -256,6 +286,7 @@ class ReceptionQueueController extends Controller
 
         DB::transaction(function () use ($appointment) {
             $from = $appointment->status;
+
             $appointment->update([
                 'status' => 'cancelled',
                 'locked_until' => null,
@@ -271,6 +302,7 @@ class ReceptionQueueController extends Controller
         });
 
         $msg = "Booking {$appointment->booking_code} dibatalkan.";
+
         if ($appointment->payment?->status === 'paid') {
             $msg .= ' Pembayaran sudah lunas: gunakan tombol "Refund" setelah dana dikembalikan.';
         }
@@ -284,13 +316,13 @@ class ReceptionQueueController extends Controller
             return back()->with('error', 'Status tidak valid untuk ditandai no-show.');
         }
 
-        // Tidak bisa ditandai tidak hadir sebelum hari kunjungannya tiba.
         if ($appointment->appointment_date->isFuture()) {
             return back()->with('error', 'Belum bisa ditandai no-show: jadwal kunjungan masih di masa depan.');
         }
 
         DB::transaction(function () use ($appointment) {
             $from = $appointment->status;
+
             $appointment->update([
                 'status' => 'no_show',
                 'locked_until' => null,
