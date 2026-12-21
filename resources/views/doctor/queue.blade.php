@@ -47,7 +47,13 @@
                 @php $note = $a->consultationNote; @endphp
                 <tr>
                     <td><strong>{{ $a->booking_code }}</strong></td>
-                    <td>{{ optional($a->patient)->full_name ?? '-' }}</td>
+                    <td>
+                        @if ($a->patient)
+                            <a href="{{ route('patients.show', $a->patient_id) }}" style="color:var(--teal);text-decoration:none;font-weight:600;">{{ $a->patient->full_name }}</a>
+                        @else
+                            -
+                        @endif
+                    </td>
                     <td>
                         {{ optional($a->treatment)->name ?? '-' }}<br>
                         <span style="color:var(--muted);">{{ $a->chief_complaint ?? '-' }}</span>

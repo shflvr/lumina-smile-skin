@@ -71,7 +71,7 @@ class PatientAuthController extends Controller
 
             if (!$owns) {
                 throw ValidationException::withMessages([
-                    'claim_code' => 'Nomor ini sudah punya riwayat di klinik. Untuk menghubungkannya, masukkan salah satu kode booking lama (contoh: LSS-20261221-AB12).',
+                    'claim_code' => 'Nomor ini sudah punya riwayat di klinik. Untuk menghubungkannya, masukkan salah satu kode booking lama (contoh: LSS-20261221-K7M2QX9P).',
                 ]);
             }
         }

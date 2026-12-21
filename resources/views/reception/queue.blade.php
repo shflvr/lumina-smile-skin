@@ -135,7 +135,7 @@
                             @if ($a->payment && $a->payment->status === 'paid' && in_array($a->status, ['cancelled','no_show'], true))
                                 <form method="POST" action="{{ route('reception.refund', $a) }}" onsubmit="return confirm('Tandai pembayaran ini sudah direfund ke pasien?')">@csrf<button class="btn-warn">Refund</button></form>
                             @endif
-                            @if (!in_array($a->status, ['completed','cancelled'], true))
+                            @if (!in_array($a->status, ['completed','cancelled','no_show','in_consultation'], true))
                                 <form method="POST" action="{{ route('reception.cancel', $a) }}">@csrf<button class="btn-warn">Cancel</button></form>
                             @endif
                         </div>
@@ -168,6 +168,12 @@ document.getElementById('statusFilter').addEventListener('change', (e) => {
 
 
 
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
 async function openHistory(patientId) {
     const modal = document.getElementById('historyModal');
     const body = document.getElementById('historyBody');
@@ -184,10 +190,12 @@ async function openHistory(patientId) {
         return;
     }
 
+    // Semua data dari server di-escape: catatan diagnosis diketik manual oleh dokter sehingga
+    // tidak boleh disisipkan sebagai HTML mentah (mencegah stored XSS).
     body.innerHTML = data.history.map(item => `
         <div style="padding:10px 0;border-bottom:1px solid var(--border);color:var(--ink);">
-            <strong>${item.booking_code}</strong> · ${item.appointment_date} · <span class="badge">${item.status}</span><br>
-            <span>Diagnosis: ${item.consultation_note?.diagnosis_summary ?? '-'}</span>
+            <strong>${escapeHtml(item.booking_code)}</strong> · ${escapeHtml(item.appointment_date)} · <span class="badge">${escapeHtml(item.status)}</span><br>
+            <span>${escapeHtml(item.treatment ?? '-')} · ${escapeHtml(item.doctor ?? '-')} · Bayar: ${escapeHtml(item.payment_status ?? '-')}</span>
         </div>
     `).join('');
 }

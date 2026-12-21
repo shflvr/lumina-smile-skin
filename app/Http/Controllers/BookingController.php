@@ -162,10 +162,7 @@ class BookingController extends Controller
                 ->where('appointment_date', $appointmentDate)
                 ->max('queue_number') + 1;
 
-            $bookingCode = 'LSS-'
-                . str_replace('-', '', $appointmentDate)
-                . '-'
-                . strtoupper(Str::random(4));
+            $bookingCode = Appointment::generateBookingCode($appointmentDate);
 
             $appt = Appointment::create([
                 'booking_code' => $bookingCode,

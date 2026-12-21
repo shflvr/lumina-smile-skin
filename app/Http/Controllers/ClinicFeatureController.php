@@ -7,6 +7,7 @@ use App\Models\Doctor;
 use App\Models\Patient;
 use App\Models\Payment;
 use App\Models\Treatment;
+use App\Support\PatientRecordAccess;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -66,19 +67,28 @@ class ClinicFeatureController extends Controller
         return view('features.doctor-calendar', compact('doctors', 'date', 'dayOfWeek', 'appointmentsByDoctor'));
     }
 
-    // 3. Patient Profile & Riwayat Lengkap
-    public function patientProfile(Patient $patient)
+    // 3. Patient Profile & Riwayat (isi mengikuti peran: dokter = medis, resepsionis = administratif)
+    public function patientProfile(Request $request, Patient $patient)
     {
-        $appointments = Appointment::with(['doctor.user', 'treatment', 'payment', 'consultationNote'])
+        $withMedical = PatientRecordAccess::resolve($request, $patient, 'view_profile');
+
+        $appointments = Appointment::with(
+            $withMedical
+                ? ['doctor.user', 'treatment', 'consultationNote']
+                : ['doctor.user', 'treatment', 'payment']
+        )
             ->where('patient_id', $patient->id)
             ->orderByDesc('appointment_date')
             ->orderByDesc('slot_start_time')
             ->get();
 
-        $totalSpent = $appointments->filter(fn($a) => $a->payment?->status === 'paid')
-            ->sum(fn($a) => (float) $a->payment->amount);
+        // Total transaksi hanya relevan untuk resepsionis; dokter tidak perlu data keuangan.
+        $totalSpent = $withMedical
+            ? null
+            : $appointments->filter(fn($a) => $a->payment?->status === 'paid')
+                ->sum(fn($a) => (float) $a->payment->amount);
 
-        return view('features.patient-profile', compact('patient', 'appointments', 'totalSpent'));
+        return view('features.patient-profile', compact('patient', 'appointments', 'totalSpent', 'withMedical'));
     }
 
     // 4. Dashboard Statistik (semua angka harian mengikuti tanggal yang dipilih)

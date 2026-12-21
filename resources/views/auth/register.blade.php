@@ -61,7 +61,7 @@
             </div>
             <div class="field" style="background:var(--cream);padding:14px;border-radius:14px;">
                 <label for="claim_code">Pernah booking di Lumina sebelumnya?</label>
-                <input class="input" type="text" id="claim_code" name="claim_code" value="{{ old('claim_code') }}" placeholder="Kode booking lama, mis. LSS-20261221-AB12" maxlength="40" autocomplete="off">
+                <input class="input" type="text" id="claim_code" name="claim_code" value="{{ old('claim_code') }}" placeholder="Kode booking lama, mis. LSS-20261221-K7M2QX9P" maxlength="40" autocomplete="off">
                 <span class="hint">Isi satu kode booking lama agar riwayatmu otomatis terhubung ke akun ini. Ini juga melindungi data medismu dari orang lain.</span>
             </div>
             <button type="submit" class="btn btn-primary">Buat Akun</button>

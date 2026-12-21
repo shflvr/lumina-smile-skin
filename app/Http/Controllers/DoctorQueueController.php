@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Appointment;
 use App\Models\AppointmentLog;
 use App\Models\ConsultationNote;
+use App\Models\Doctor;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -65,34 +66,46 @@ class DoctorQueueController extends Controller
     {
         $this->authorizeOwn($appointment);
 
-        if ($appointment->status !== 'checked_in') {
-            return back()->with('error', 'Hanya pasien berstatus checked_in yang bisa mulai konsultasi.');
-        }
+        $error = DB::transaction(function () use ($appointment) {
+            // Kunci baris dokter lebih dulu: dua permintaan "mulai" bersamaan jadi bergantian,
+            // sehingga pengecekan "dokter sedang sibuk" di bawah tidak bisa dilewati keduanya.
+            Doctor::whereKey($appointment->doctor_id)->lockForUpdate()->first();
 
-        if ($appointment->appointment_date->isFuture()) {
-            return back()->with('error', 'Jadwal pasien ini belum tiba, konsultasi belum bisa dimulai.');
-        }
+            $fresh = Appointment::whereKey($appointment->id)->lockForUpdate()->first();
 
-        // Satu dokter melayani satu pasien pada satu waktu.
-        $busy = Appointment::where('doctor_id', $appointment->doctor_id)
-            ->where('status', 'in_consultation')
-            ->where('id', '!=', $appointment->id)
-            ->exists();
-        if ($busy) {
-            return back()->with('error', 'Selesaikan konsultasi yang sedang berjalan sebelum memulai pasien berikutnya.');
-        }
+            if (!$fresh || $fresh->status !== 'checked_in') {
+                return 'Hanya pasien berstatus checked_in yang bisa mulai konsultasi.';
+            }
 
-        DB::transaction(function () use ($appointment) {
-            $appointment->update(['status' => 'in_consultation']);
+            if ($fresh->appointment_date->isFuture()) {
+                return 'Jadwal pasien ini belum tiba, konsultasi belum bisa dimulai.';
+            }
+
+            // Satu dokter melayani satu pasien pada satu waktu.
+            $busy = Appointment::where('doctor_id', $fresh->doctor_id)
+                ->where('status', 'in_consultation')
+                ->where('id', '!=', $fresh->id)
+                ->exists();
+            if ($busy) {
+                return 'Selesaikan konsultasi yang sedang berjalan sebelum memulai pasien berikutnya.';
+            }
+
+            $fresh->update(['status' => 'in_consultation']);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
+                'appointment_id' => $fresh->id,
                 'actor_id' => Auth::id(),
                 'from_status' => 'checked_in',
                 'to_status' => 'in_consultation',
                 'note' => 'Dokter memulai konsultasi',
             ]);
+
+            return null;
         });
+
+        if ($error) {
+            return back()->with('error', $error);
+        }
 
         return back()->with('success', "Konsultasi {$appointment->booking_code} dimulai.");
     }
@@ -101,10 +114,6 @@ class DoctorQueueController extends Controller
     {
         $this->authorizeOwn($appointment);
 
-        if ($appointment->status !== 'in_consultation') {
-            return back()->with('error', 'Mulai konsultasi dulu sebelum menyelesaikannya.');
-        }
-
         $validated = $request->validate([
             'diagnosis' => ['required', 'string', 'max:500'],
             'prescription' => ['nullable', 'string', 'max:500'],
@@ -112,8 +121,13 @@ class DoctorQueueController extends Controller
             'follow_up_date' => ['nullable', 'date'],
         ]);
 
-        DB::transaction(function () use ($appointment, $validated) {
-            $from = $appointment->status;
+        $error = DB::transaction(function () use ($appointment, $validated) {
+            // Status dicek ulang setelah baris dikunci agar "selesai" dua kali tidak menimpa catatan / log.
+            $fresh = Appointment::whereKey($appointment->id)->lockForUpdate()->first();
+
+            if (!$fresh || $fresh->status !== 'in_consultation') {
+                return 'Mulai konsultasi dulu sebelum menyelesaikannya.';
+            }
 
             $combinedPrescription = collect([
                 $validated['prescription'] ?? null,
@@ -121,25 +135,31 @@ class DoctorQueueController extends Controller
             ])->filter()->implode(' | ');
 
             ConsultationNote::updateOrCreate(
-                ['appointment_id' => $appointment->id],
+                ['appointment_id' => $fresh->id],
                 [
-                    'doctor_id' => $appointment->doctor_id,
+                    'doctor_id' => $fresh->doctor_id,
                     'diagnosis_summary' => $validated['diagnosis'],
                     'prescription_note' => $combinedPrescription !== '' ? $combinedPrescription : null,
                     'follow_up_date' => $validated['follow_up_date'] ?? null,
                 ]
             );
 
-            $appointment->update(['status' => 'completed']);
+            $fresh->update(['status' => 'completed']);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
+                'appointment_id' => $fresh->id,
                 'actor_id' => Auth::id(),
-                'from_status' => $from,
+                'from_status' => 'in_consultation',
                 'to_status' => 'completed',
                 'note' => 'Konsultasi selesai dan catatan disimpan',
             ]);
+
+            return null;
         });
+
+        if ($error) {
+            return back()->with('error', $error);
+        }
 
         return back()->with('success', "Konsultasi {$appointment->booking_code} selesai.");
     }

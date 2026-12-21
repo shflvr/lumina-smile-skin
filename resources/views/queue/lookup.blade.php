@@ -11,7 +11,7 @@
     <form method="GET" action="{{ route('queue.lookup') }}" class="card" style="display:grid;gap:14px;text-align:left;">
         <div class="field">
             <label for="code">Kode booking</label>
-            <input class="input" type="text" id="code" name="code" value="{{ old('code') }}" placeholder="LSS-20261221-AB12" required autofocus autocomplete="off" style="text-transform:uppercase;">
+            <input class="input" type="text" id="code" name="code" value="{{ old('code') }}" placeholder="LSS-20261221-K7M2QX9P" required autofocus autocomplete="off" style="text-transform:uppercase;">
         </div>
         <button type="submit" class="btn btn-primary">Lihat Antrean</button>
     </form>

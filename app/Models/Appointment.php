@@ -30,6 +30,30 @@ class Appointment extends Model
         'locked_until' => 'datetime',
     ];
 
+    /** Alfabet tanpa karakter yang mudah tertukar (0/O, 1/I/L) agar kode mudah dibaca & diketik. */
+    private const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+    /**
+     * Kode booking: LSS-YYYYMMDD-XXXXXXXX (8 karakter acak dari 31 huruf/angka = ~8,5 triliun kombinasi
+     * per tanggal), dibuat dengan random_int (CSPRNG) dan dijamin unik.
+     * Kode ini menjadi "kunci" halaman antrean publik & klaim akun, jadi tidak boleh bisa ditebak.
+     */
+    public static function generateBookingCode(string $appointmentDate): string
+    {
+        $prefix = 'LSS-' . str_replace('-', '', $appointmentDate) . '-';
+        $max = strlen(self::CODE_ALPHABET) - 1;
+
+        do {
+            $suffix = '';
+            for ($i = 0; $i < 8; $i++) {
+                $suffix .= self::CODE_ALPHABET[random_int(0, $max)];
+            }
+            $code = $prefix . $suffix;
+        } while (static::where('booking_code', $code)->exists());
+
+        return $code;
+    }
+
     public function patient(): BelongsTo
     {
         return $this->belongsTo(Patient::class);

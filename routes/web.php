@@ -52,11 +52,10 @@ Route::middleware(['auth', 'role:patient'])
         Route::post('/appointments/{appointment}/reschedule', [PatientPortalController::class, 'reschedule'])->name('reschedule');
     });
 
-// Staf (Resepsionis & Dokter) — data pasien lain, jadi pasien TIDAK boleh masuk
+// Staf (Resepsionis & Dokter) — pasien TIDAK boleh masuk. Isi data pasien dibatasi per peran di PatientRecordAccess.
 Route::middleware(['auth', 'role:receptionist,doctor'])->group(function () {
     Route::get('/patients/{patient}', [ClinicFeatureController::class, 'patientProfile'])->name('patients.show');
     Route::get('/waiting-time', [ClinicFeatureController::class, 'waitingTime'])->name('waiting.time');
-    Route::get('/appointments/{appointment}/reminder', [ClinicFeatureController::class, 'bookingReminder'])->name('appointments.reminder');
 });
 
 // Resepsionis
@@ -75,6 +74,9 @@ Route::middleware(['auth', 'role:receptionist'])
 
 // Dashboard & Laporan (Khusus Resepsionis)
 Route::middleware(['auth', 'role:receptionist'])->group(function () {
+    // Reminder WA adalah tugas administratif: dokter tidak memerlukannya.
+    Route::get('/appointments/{appointment}/reminder', [ClinicFeatureController::class, 'bookingReminder'])->name('appointments.reminder');
+
     Route::get('/dashboard', [ClinicFeatureController::class, 'dashboard'])->name('clinic.dashboard');
     Route::get('/reports/revenue', [ClinicFeatureController::class, 'revenueReport'])->name('reports.revenue');
 });

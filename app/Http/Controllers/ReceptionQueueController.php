@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Appointment;
 use App\Models\AppointmentLog;
 use App\Models\Doctor;
+use App\Models\Payment;
 use App\Support\QueueTracker;
 use App\Support\SlotService;
 use Carbon\Carbon;
@@ -203,6 +204,16 @@ class ReceptionQueueController extends Controller
         );
     }
 
+    /**
+     * Ambil ulang booking TERBARU dan kunci barisnya. Harus dipanggil di dalam DB::transaction;
+     * semua perubahan status/pembayaran wajib melewatinya agar dua klik / dua petugas bersamaan
+     * tidak menghasilkan log ganda atau status yang saling menimpa.
+     */
+    private function lockFresh(Appointment $appointment): ?Appointment
+    {
+        return Appointment::whereKey($appointment->id)->lockForUpdate()->first();
+    }
+
     public function pay(Request $request, Appointment $appointment)
     {
         $data = $request->validate([
@@ -212,25 +223,28 @@ class ReceptionQueueController extends Controller
             'payment_method.in' => 'Metode pembayaran tidak valid.',
         ]);
 
-        $payment = $appointment->payment;
+        $error = DB::transaction(function () use ($appointment, $data) {
+            $fresh = $this->lockFresh($appointment);
+            if (!$fresh) {
+                return 'Booking tidak ditemukan.';
+            }
 
-        if (!$payment) {
-            return back()->with('error', 'Data pembayaran belum tersedia.');
-        }
+            // Kunci juga baris pembayaran: pasien bisa melapor bayar (QRIS) bersamaan dengan resepsionis.
+            $payment = Payment::where('appointment_id', $fresh->id)->lockForUpdate()->first();
 
-        if (in_array($appointment->status, ['cancelled', 'no_show'], true)) {
-            return back()->with('error', 'Booking yang dibatalkan / tidak hadir tidak bisa ditandai lunas.');
-        }
+            if (!$payment) {
+                return 'Data pembayaran belum tersedia.';
+            }
+            if (in_array($fresh->status, ['cancelled', 'no_show'], true)) {
+                return 'Booking yang dibatalkan / tidak hadir tidak bisa ditandai lunas.';
+            }
+            if ($payment->status === 'paid') {
+                return 'Pembayaran ini sudah tercatat lunas.';
+            }
+            if ($payment->status === 'refunded') {
+                return 'Pembayaran ini sudah direfund. Buat booking baru bila pasien ingin kembali.';
+            }
 
-        if ($payment->status === 'paid') {
-            return back()->with('error', 'Pembayaran ini sudah tercatat lunas.');
-        }
-
-        if ($payment->status === 'refunded') {
-            return back()->with('error', 'Pembayaran ini sudah direfund. Buat booking baru bila pasien ingin kembali.');
-        }
-
-        DB::transaction(function () use ($appointment, $payment, $data) {
             $payment->update([
                 'status' => 'paid',
                 'payment_method' => $data['payment_method'],
@@ -239,13 +253,19 @@ class ReceptionQueueController extends Controller
             ]);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
+                'appointment_id' => $fresh->id,
                 'actor_id' => Auth::id(),
-                'from_status' => $appointment->status,
-                'to_status' => $appointment->status,
+                'from_status' => $fresh->status,
+                'to_status' => $fresh->status,
                 'note' => 'Pembayaran ditandai lunas (paid) via ' . $data['payment_method'],
             ]);
+
+            return null;
         });
+
+        if ($error) {
+            return back()->with('error', $error);
+        }
 
         return back()->with('success', "Pembayaran {$appointment->booking_code} ditandai lunas.");
     }
@@ -253,57 +273,88 @@ class ReceptionQueueController extends Controller
     /** Tandai pembayaran yang sudah lunas sebagai direfund setelah booking dibatalkan / no-show. */
     public function refund(Appointment $appointment)
     {
-        $payment = $appointment->payment;
+        $error = DB::transaction(function () use ($appointment) {
+            $fresh = $this->lockFresh($appointment);
+            if (!$fresh) {
+                return 'Booking tidak ditemukan.';
+            }
 
-        if (!$payment || $payment->status !== 'paid') {
-            return back()->with('error', 'Tidak ada pembayaran lunas yang bisa direfund.');
-        }
+            $payment = Payment::where('appointment_id', $fresh->id)->lockForUpdate()->first();
 
-        if (!in_array($appointment->status, ['cancelled', 'no_show'], true)) {
-            return back()->with('error', 'Refund hanya untuk booking yang dibatalkan atau tidak hadir.');
-        }
+            if (!$payment || $payment->status !== 'paid') {
+                return 'Tidak ada pembayaran lunas yang bisa direfund.';
+            }
+            if (!in_array($fresh->status, ['cancelled', 'no_show'], true)) {
+                return 'Refund hanya untuk booking yang dibatalkan atau tidak hadir.';
+            }
 
-        DB::transaction(function () use ($appointment, $payment) {
             $payment->update(['status' => 'refunded']);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
+                'appointment_id' => $fresh->id,
                 'actor_id' => Auth::id(),
-                'from_status' => $appointment->status,
-                'to_status' => $appointment->status,
+                'from_status' => $fresh->status,
+                'to_status' => $fresh->status,
                 'note' => 'Pembayaran ditandai refunded (dana dikembalikan ke pasien)',
             ]);
+
+            return null;
         });
+
+        if ($error) {
+            return back()->with('error', $error);
+        }
 
         return back()->with('success', "Pembayaran {$appointment->booking_code} ditandai refunded.");
     }
 
+    /**
+     * Status yang boleh dibatalkan resepsionis. Konsultasi yang sedang berjalan (in_consultation),
+     * yang sudah selesai, dan yang sudah no_show / cancelled tidak boleh dibatalkan lagi.
+     */
+    private const CANCELLABLE = ['pending', 'confirmed', 'checked_in'];
+
     public function cancel(Appointment $appointment)
     {
-        if (in_array($appointment->status, ['completed', 'cancelled'], true)) {
-            return back()->with('error', 'Booking ini tidak bisa dibatalkan.');
-        }
+        $paid = false;
 
-        DB::transaction(function () use ($appointment) {
-            $from = $appointment->status;
+        $error = DB::transaction(function () use ($appointment, &$paid) {
+            $fresh = $this->lockFresh($appointment);
+            if (!$fresh) {
+                return 'Booking tidak ditemukan.';
+            }
 
-            $appointment->update([
+            if (!in_array($fresh->status, self::CANCELLABLE, true)) {
+                return 'Booking dengan status "' . $fresh->status . '" tidak bisa dibatalkan.';
+            }
+
+            $from = $fresh->status;
+
+            $fresh->update([
                 'status' => 'cancelled',
                 'locked_until' => null,
             ]);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
+                'appointment_id' => $fresh->id,
                 'actor_id' => Auth::id(),
                 'from_status' => $from,
                 'to_status' => 'cancelled',
                 'note' => 'Booking dibatalkan oleh resepsionis',
             ]);
+
+            $paid = Payment::where('appointment_id', $fresh->id)->where('status', 'paid')->exists();
+
+            return null;
         });
+
+        if ($error) {
+            return back()->with('error', $error);
+        }
 
         $msg = "Booking {$appointment->booking_code} dibatalkan.";
 
-        if ($appointment->payment?->status === 'paid') {
+        if ($paid) {
             $msg .= ' Pembayaran sudah lunas: gunakan tombol "Refund" setelah dana dikembalikan.';
         }
 
@@ -312,30 +363,40 @@ class ReceptionQueueController extends Controller
 
     public function noShow(Appointment $appointment)
     {
-        if (!in_array($appointment->status, ['pending', 'confirmed'], true)) {
-            return back()->with('error', 'Status tidak valid untuk ditandai no-show.');
-        }
+        $error = DB::transaction(function () use ($appointment) {
+            $fresh = $this->lockFresh($appointment);
+            if (!$fresh) {
+                return 'Booking tidak ditemukan.';
+            }
 
-        if ($appointment->appointment_date->isFuture()) {
-            return back()->with('error', 'Belum bisa ditandai no-show: jadwal kunjungan masih di masa depan.');
-        }
+            if (!in_array($fresh->status, ['pending', 'confirmed'], true)) {
+                return 'Status tidak valid untuk ditandai no-show.';
+            }
+            if ($fresh->appointment_date->isFuture()) {
+                return 'Belum bisa ditandai no-show: jadwal kunjungan masih di masa depan.';
+            }
 
-        DB::transaction(function () use ($appointment) {
-            $from = $appointment->status;
+            $from = $fresh->status;
 
-            $appointment->update([
+            $fresh->update([
                 'status' => 'no_show',
                 'locked_until' => null,
             ]);
 
             AppointmentLog::create([
-                'appointment_id' => $appointment->id,
+                'appointment_id' => $fresh->id,
                 'actor_id' => Auth::id(),
                 'from_status' => $from,
                 'to_status' => 'no_show',
                 'note' => 'Pasien tidak hadir (no-show)',
             ]);
+
+            return null;
         });
+
+        if ($error) {
+            return back()->with('error', $error);
+        }
 
         return back()->with('success', "Pasien {$appointment->booking_code} ditandai no-show.");
     }
